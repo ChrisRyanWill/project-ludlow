@@ -1,0 +1,29 @@
+{
+  "name": "ludlow-quiet-room",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Project Ludlow prototype: an anonymous quiet yes first, names only after the goal. Made-up people only.",
+  "type": "module",
+  "scripts": {
+    "test": "node --test --test-force-exit test/attacks.test.mjs test/pair.test.mjs",
+    "pack": "node tools/make-pack.mjs",
+    "build": "node build.mjs",
+    "play": "node test/play.mjs shop"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@semaphore-protocol/core": "^4.14.5",
+    "jsqr": "1.4.0",
+    "libsodium-wrappers-sumo": "^0.8.4",
+    "qrcode-generator": "^2.0.4",
+    "shamir-secret-sharing": "^0.0.4"
+  },
+  "devDependencies": {
+    "@sparticuz/chromium": "^158.0.1",
+    "esbuild": "^0.28.2",
+    "playwright-core": "^1.64.1"
+  },
+  "license": "AGPL-3.0-only"
+}

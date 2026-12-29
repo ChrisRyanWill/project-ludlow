@@ -1,0 +1,5 @@
+<?xml version='1.0' encoding='utf-8' ?>
+<resources package="org.projectludlow.test" id="0x7f">
+  <public id="0x7f010000" type="mipmap" name="ic_launcher" />
+  <public id="0x7f020000" type="string" name="app_name" />
+</resources>
