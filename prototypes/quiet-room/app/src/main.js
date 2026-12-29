@@ -1,6 +1,7 @@
 // The screens. One plain question at a time; everything that guards a name is in room.js.
 import qrcode from 'qrcode-generator';
 import * as R from './room.js';
+import { twoPhones } from './two.js';
 const { C, Identity, Phone, Mailbox } = R;
 const BUILD = __BUILD__;
 const D = window.LUDLOW;
@@ -40,7 +41,7 @@ async function start(id) {
   const ids = W ? W.people.map((x) => Identity.import(x)) : PEOPLE.map(() => new Identity());
   const keys = W ? W.keys : [0, 1, 2].map(() => C.newKeypairs());
   const room = W ? W.room : R.startRoom({ founder: ids[0], founderKeys: keys[0], headcount: place.heads, goal: place.goal, hideCount: place.hide });
-  S = { id, place, W, ids, keys, room, phone: new Phone(room), mail: new Mailbox(room), me: 0, in: 1, said: {}, signed: {}, slots: {}, week: 0, shown: 0, turned: [], opened: null, party: false, kyleNames: ['Imani', 'Priya'] };
+  S = { id, place, W, ids, keys, room, phone: new Phone(room), mail: new Mailbox(room), me: 0, in: 1, said: {}, held: [], signed: {}, slots: {}, week: 0, shown: 0, turned: [], opened: null, party: false, kyleNames: ['Imani', 'Priya'] };
   await take(W ? W.roster : R.makeRoster(room, keys[0], { k: 2, namesGoal: place.namesGoal, trustees: keys.map((k, i) => ({ index: i + 1, boxPublicKey: k.boxPublicKey, signPublicKey: k.signPublicKey })) }));
   tab = 'room'; draw();
 }
@@ -53,8 +54,11 @@ async function bringIn(i) {
 }
 // A phone hands its yes to the mailbox; the mailbox decides when anyone sees it. Then this phone checks each one.
 async function deliver(onStep) { const batch = S.mail.daily(); let i = 0; for (const e of batch) { await S.phone.apply(e); onStep?.(++i, batch.length); } S.shown = S.phone.yesCount(); return batch.length; }
+// A yes waits on its owner's phone until the room is big enough to hide in (see crowdFor in room.js). Then the waiting ones go out together.
+const roomy = () => S.phone.members.length >= R.crowdFor(S.room);
+async function sendHeld() { if (!roomy()) return; for (const i of S.held.splice(0)) S.mail.post(await R.makeYes({ room: S.room, phone: S.phone, identity: S.ids[i] })); }
 async function sayYes(i, open) {
-  S.mail.post(await R.makeYes({ room: S.room, phone: S.phone, identity: S.ids[i] }));
+  S.held.push(i); await sendHeld();
   if (open) {
     const confirms = []; for (const b of BY[i]) confirms.push(await R.confirmName({ room: S.room, phone: S.phone, identity: S.ids[b], commitment: S.ids[i].commitment, name: PEOPLE[i].n }));
     // the pack's own people were vouched by proofs made on another day; the nullifiers still match because the same people confirm
@@ -102,14 +106,15 @@ let page = 'home', arg = null;
 const go = (pg, a = null) => { page = pg; arg = a; draw(); window.scrollTo(0, 0); };
 function draw() {
   const parts = [ribbon(), top()];
-  if (!S) parts.push(h('main', null, page === 'where' ? where() : page === 'before' ? before() : home()));
+  if (!S) parts.push(h('main', null, page === 'two' ? two.view() : page === 'where' ? where() : page === 'before' ? before() : home()));
   else parts.push(who(), h('main', null, tab === 'tricks' ? tricks() : tab === 'next' ? next() : room()), nav());
   app.replaceChildren(...parts);
 }
 const home = () => [h('div', { style: 'flex:1;min-height:40px' }), h('h1', null, L('If you can order a pizza, you can create a union.', 'Si puedes pedir una pizza, puedes crear un sindicato.')),
   p(L('Nobody gives a name until enough coworkers say yes. Then each person decides.', 'Nadie da su nombre hasta que suficientes compañeros digan que sí. Después, cada quien decide.')),
   btn(L('Start one', 'Empezar uno'), () => go('where')),
-  btn(L('How this test works', 'Cómo funciona esta prueba'), (b) => b.replaceWith(sheet(p(L('You play five made-up coworkers on this one phone. Tap a face to hold that person\'s phone. The locks and checks are real, the people are not.', 'Juegas con cinco compañeros inventados en este teléfono. Toca una cara para usar el teléfono de esa persona. Los candados y las comprobaciones son reales; las personas, no.')), p(L('This app has no internet access, so nothing you do here leaves the phone.', 'Esta app no tiene acceso a internet, así que nada sale de este teléfono.')))), 'alt'),
+  btn(L('Use two phones', 'Usar dos teléfonos'), () => go('two'), 'alt'),
+  btn(L('How this test works', 'Cómo funciona esta prueba'), (b) => b.replaceWith(sheet(p(L('You play five made-up coworkers on this one phone. Tap a face to hold that person\'s phone. The locks and checks are real, the people are not.', 'Juegas con cinco compañeros inventados en este teléfono. Toca una cara para usar el teléfono de esa persona. Los candados y las comprobaciones son reales; las personas, no.')), p(L('This app has no internet access. With two phones, they only pass codes from screen to camera.', 'Esta app no tiene acceso a internet. Con dos teléfonos, solo se pasan códigos de la pantalla a la cámara.')))), 'txt'),
   h('p.muted', { style: 'text-align:center;margin-top:8px' }, `${L('Version', 'Versión')} ${BUILD}`)];
 const icon = (d) => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 64 64'); for (const [path, f] of d) { const q = document.createElementNS('http://www.w3.org/2000/svg', 'path'); q.setAttribute('d', path); q.setAttribute('fill', f); s.append(q); } return s; };
 const SHOP = [['M8 26h48v30H8z', '#f8edd6'], ['M6 12h52l4 14H2z', '#c5482f'], ['M16 12h8l-2 14H12zM40 12h8l4 14H42z', '#fff3da'], ['M14 34h16v14H14z', '#8fd0c2'], ['M38 34h12v22H38z', '#7a4a1c']];
@@ -149,16 +154,16 @@ function quiet(me) {
     btn(L('Yes, quietly', 'Sí, en silencio'), (b) => work(b, L('Hiding your yes among everyone in the room…', 'Escondiendo tu sí entre todos los de la sala…'), async (s) => { await s(.4); await sayYes(i, false); await s(1); })),
     i > 0 ? btn(L('Yes, and coworkers can see my name', 'Sí, y mis compañeros pueden ver mi nombre'), () => { ask = 'open'; draw(); }, 'alt') : null,
     btn(L('Not now', 'Ahora no'), () => { S.said[i] = 'no'; draw(); }, 'txt'));
-  const mine = S.said[i] === 'no' ? L('You said not now. Nobody is told.', 'Dijiste que ahora no. Nadie se entera.') : S.said[i] === 'open' ? L('You said yes, by name.', 'Dijiste que sí, con tu nombre.') : L('Your yes is in, and hidden.', 'Tu sí está dentro, y oculto.');
+  const mine = S.said[i] === 'no' ? L('You said not now. Nobody is told.', 'Dijiste que ahora no. Nadie se entera.') : S.said[i] === 'open' ? L('You said yes, by name.', 'Dijiste que sí, con tu nombre.') : S.held.includes(i) ? L('Your yes is saved, on this phone only.', 'Tu sí está guardado, solo en este teléfono.') : L('Your yes is in, and hidden.', 'Tu sí está dentro, y oculto.');
   const nxt = PEOPLE.findIndex((_, k) => k < S.in && !S.said[k]);
   const weeksLeft = S.W && S.week < 3;
   let act;
   if (S.in === 1) act = btn(L('Bring in a coworker', 'Invitar a un compañero'), () => { ask = 'invite'; draw(); });
   else if (nxt >= 0) act = btn(L(`Hand the phone to ${PEOPLE[nxt].n}`, `Pasarle el teléfono a ${PEOPLE[nxt].n}`), () => { S.me = nxt; ask = null; draw(); window.scrollTo(0, 0); });
-  else if (S.in < 5) act = btn(L('They bring in the other three', 'Ellos invitan a los otros tres'), (b) => work(b, L('Meeting face to face, one at a time…', 'Conociéndose en persona, uno por uno…'), async (s) => { while (S.in < 5) { await bringIn(S.in); await s((S.in - 2) / 3); } S.me = 2; }));
-  else if (weeksLeft) act = btn(L('Skip ahead one week', 'Adelantar una semana'), (b) => work(b, L('New people came in. Your phone is checking each one…', 'Entró gente nueva. Tu teléfono comprueba a cada persona…'), async (s) => { const w = S.W.weeks[S.week]; S.week++; S.phone.week = S.week; let i = 0; for (const e of w.joins) { const why = await take(e); if (why) throw new Error(why); await s(++i / (w.joins.length + 4) * .9); } w.yes.forEach((e) => S.mail.post(e)); await deliver(); await s(1); }));
+  else if (S.in < 5) act = btn(L('They bring in the other three', 'Ellos invitan a los otros tres'), (b) => work(b, L('Meeting face to face, one at a time…', 'Conociéndose en persona, uno por uno…'), async (s) => { while (S.in < 5) { await bringIn(S.in); await s((S.in - 2) / 4); } await sendHeld(); await deliver(); S.me = 2; }));
+  else if (weeksLeft) act = btn(L('Skip ahead one week', 'Adelantar una semana'), (b) => work(b, L('New people came in. Your phone is checking each one…', 'Entró gente nueva. Tu teléfono comprueba a cada persona…'), async (s) => { const w = S.W.weeks[S.week]; S.week++; S.phone.week = S.week; let i = 0; for (const e of w.joins) { const why = await take(e); if (why) throw new Error(why); await s(++i / (w.joins.length + 4) * .9); } await sendHeld(); w.yes.forEach((e) => S.mail.post(e)); await deliver(); await s(1); }));
   else act = [p(L('Not enough people said yes. Nobody is exposed, and nobody was named. Someone can change their mind.', 'No dijeron que sí suficientes personas. Nadie quedó expuesto ni fue nombrado. Alguien puede cambiar de opinión.')), btn(L('Let someone change their mind', 'Que alguien cambie de opinión'), () => { const k = PEOPLE.findIndex((_, q) => S.said[q] === 'no'); if (k >= 0) { delete S.said[k]; S.me = k; } draw(); })];
-  return sheet(h('h2', null, mine), S.in === 1 ? p(L('Next, bring in one person you trust. In person, never by text.', 'Ahora invita a una persona de confianza. En persona, nunca por mensaje.')) : S.in < 5 && nxt < 0 ? p(L('Each new person is met face to face. After the third, it takes two coworkers.', 'A cada persona nueva se la conoce en persona. Después de la tercera, hacen falta dos compañeros.')) : null, act,
+  return sheet(h('h2', null, mine), S.held.includes(i) ? p(L(`It goes out by itself once ${R.crowdFor(S.room)} ${S.W ? 'phones' : 'people'} are in the room. Any sooner, and it would be easy to tell it was yours.`, `Se envía solo cuando haya ${R.crowdFor(S.room)} ${S.W ? 'teléfonos' : 'personas'} en la sala. Antes de eso, sería fácil saber que es tuyo.`)) : null, S.in === 1 ? p(L('Next, bring in one person you trust. In person, never by text.', 'Ahora invita a una persona de confianza. En persona, nunca por mensaje.')) : S.in < 5 && nxt < 0 ? p(L('Each new person is met face to face. After the third, it takes two coworkers.', 'A cada persona nueva se la conoce en persona. Después de la tercera, hacen falta dos compañeros.')) : null, act,
     S.said[i] === 'no' && i < S.in ? btn(L('I changed my mind', 'Cambié de opinión'), () => { delete S.said[i]; draw(); }, 'txt') : null);
 }
 const openAsk = () => sheet(h('h2', null, L('Show your name to the whole room?', '¿Mostrar tu nombre a toda la sala?')), p(L('Someone in the room could tell the boss. You can\'t take it back.', 'Alguien de la sala podría contárselo al jefe. No se puede deshacer.')),
@@ -233,6 +238,8 @@ const TRICKS = () => [
     run: async ({ room, ids }) => { const t = R.newTicket(room, 0), boss = R.answerTicket(t, new Identity()), late = R.checkAnswer(t, boss, 61000, new Set(), { wordsMatch: true, sawInPerson: true }); return { ok: late === 'ticket_expired', say: [L('After one minute the code is dead.', 'Después de un minuto el código ya no sirve.'), L(`Inside the minute, his phone says "${R.matchWords(t, boss).join(' ')}" and Theo's says "${R.matchWords(t, R.answerTicket(t, ids[1])).join(' ')}". Rosa also has to be looking at him.`, `Dentro del minuto, su teléfono dice "${R.matchWords(t, boss).join(' ')}" y el de Theo dice "${R.matchWords(t, R.answerTicket(t, ids[1])).join(' ')}". Además, Rosa tendría que estar mirándolo.`)] }; } },
   { t: L('Say yes five times', 'Decir que sí cinco veces'), d: L('Priya wants it so badly that she keeps pressing yes.', 'Priya lo quiere tanto que sigue diciendo que sí.'),
     run: async ({ room, ids, ph }) => { let n = 0; for (let i = 0; i < 5; i++) if (!(await ph.apply(await R.makeYes({ room, phone: ph, identity: ids[3] })))) n++; return { ok: n === 1, say: [L(`5 tries, ${n} counted.`, `5 intentos, ${n} contado.`), L('Every phone can tell it\'s the same person, and still can\'t tell which person.', 'Cada teléfono nota que es la misma persona, pero no puede saber cuál.')] }; } },
+  { t: L('The boss studies the earliest yes', 'El jefe estudia el primer sí'), d: L('Rosa started the room. If her yes was made while she was alone in it, it could only be hers.', 'Rosa empezó la sala. Si su sí se hizo cuando estaba sola, solo puede ser suyo.'),
+    run: async ({ room, ids, ph }) => { const alone = new Phone(room); let stopped = false; try { await R.makeYes({ room, phone: alone, identity: ids[0] }); } catch { stopped = true; } const g = alone.group(), n = await ph.apply(await R.makeYes({ room, phone: { group: () => g }, identity: ids[0] })); ph.roots.set(String(g.root), 1); const why = await ph.apply(await R.makeYes({ room, phone: { group: () => g }, identity: ids[0] })); return { ok: stopped && !!n && why === 'too_few_to_hide', say: [L('Her phone won\'t send it that early. It waits until 4 people are in the room.', 'Su teléfono no lo envía tan pronto. Espera a que haya 4 personas en la sala.'), L('And if a tampered phone sends one anyway, every other phone refuses it.', 'Y si un teléfono alterado lo envía, todos los demás lo rechazan.')] }; } },
   { t: L('An outsider fakes a yes', 'Alguien de afuera finge un sí'), d: L('The owner\'s cousin builds his own copy of the room and sends a yes from it.', 'El primo del dueño hace su propia copia de la sala y manda un sí.'),
     run: async ({ room, ids, ph }) => { const me = new Identity(), fake = new Phone(room); fake.members = [...ph.members, String(me.commitment)]; const e = await R.makeYes({ room, phone: fake, identity: me }), a = await ph.apply(e); e.proof.merkleTreeRoot = String(ph.group().root); const b = await ph.apply(e); return { ok: a === 'not_in_room' && b === 'bad_proof', say: [L('Every phone refused it. The proof only works for someone who was let in face to face.', 'Todos los teléfonos lo rechazaron. La prueba solo funciona para quien entró en persona.'), L('He tried again pretending it came from the real room. The math didn\'t add up.', 'Lo intentó otra vez fingiendo ser de la sala real. Las cuentas no salieron.')] }; } },
   { t: L('Kyle signs up a fake friend', 'Kyle inscribe a un amigo falso'), d: L('Kyle is inside. He vouches for a made-up coworker, twice, to look like two people.', 'Kyle está dentro. Responde por un compañero inventado, dos veces, para parecer dos personas.'),
@@ -261,6 +268,7 @@ function tricks() {
 }
 
 // Android's back button: true when the app handled it.
-window.HP = { back() { if (busy) return true; if (S) { if (ask != null) { ask = null; result = null; ticket = null; draw(); return true; } if (tab !== 'room') { tab = 'room'; draw(); return true; } return false; } if (page !== 'home') { go(page === 'before' ? 'where' : 'home'); return true; } return false; } };
-window.LAB = { get S() { return S; } };
+window.HP = { back() { if (busy) return true; if (S) { if (ask != null) { ask = null; result = null; ticket = null; draw(); return true; } if (tab !== 'room') { tab = 'room'; draw(); return true; } return false; } if (page === 'two' && two.back()) return true; if (page !== 'home') { go(page === 'before' ? 'where' : 'home'); return true; } return false; } };
+const two = twoPhones({ h, L, p, muted, btn, sheet, holdBtn, draw, boot, buzz, paint, setBusy: (x) => { busy = x; }, leave: () => go('home') });
+window.LAB = { get S() { return S; }, get T() { return two.T; } };
 document.documentElement.lang = es ? 'es' : 'en'; draw(); boot();

@@ -13,13 +13,17 @@ export { C, Identity };
 export const DEPTH = 6;             // rooms of up to 64 phones in this test version
 export const VOUCHES_PER_WEEK = 3;  // how many people one phone can help bring in each week
 export const TICKET_SECONDS = 60;   // how long a face-to-face invitation lives
+// A proof says "someone in the room AS IT WAS THEN". Made when two people were in, it points at those two. So a yes or a name has to be
+// made against a room of at least this many people, and every phone refuses one that isn't. Until then a yes waits on its owner's phone.
+export const MAX_CROWD = 15;
+export const crowdFor = (room) => Math.min(room.goal, MAX_CROWD);
 
 let artifacts;                      // the proving files, bundled in the app
 export const setArtifacts = (a) => { artifacts = a; };
 
-const field = (...parts) => BigInt('0x' + C.sha256Hex(parts.join('|')));
+export const field = (...parts) => BigInt('0x' + C.sha256Hex(parts.join('|')));
 const same = (a, b) => { try { return BigInt(a) === BigInt(b); } catch { return false; } };
-const YES = () => field('yes'), VOUCH = () => field('vouch');
+export const YES = () => field('yes'), VOUCH = () => field('vouch');
 export const scopes = {
   yes: (room, round) => field(room, 'yes', round),
   who: (room, commitment) => field(room, 'who-vouches-for', commitment),
@@ -42,8 +46,9 @@ export const roomWords = (room) => C.keyWords(room.id + '.....').split('-').slic
 
 // The face-to-face handshake. The inviter's screen shows a ticket; the newcomer's phone answers it; both show the same three words.
 export const newTicket = (room, now) => ({ roomId: room.id, nonce: C.newToken(), expires: now + TICKET_SECONDS * 1000 });
-export const answerTicket = (ticket, identity) => ({ nonce: ticket.nonce, commitment: String(identity.commitment) });
-export const matchWords = (ticket, answer) => C.keyWords(C.sha256Hex(ticket.roomId + ticket.nonce + answer.commitment)).split('-').slice(0, 3);
+// A newcomer who will also hold a key sends its two public keys along; the words cover them, so nobody can swap them on the way.
+export const answerTicket = (ticket, identity, keys) => ({ nonce: ticket.nonce, commitment: String(identity.commitment), ...(keys ? { boxPublicKey: keys.boxPublicKey, signPublicKey: keys.signPublicKey } : {}) });
+export const matchWords = (ticket, answer) => C.keyWords(C.sha256Hex(C.canonicalJson({ roomId: ticket.roomId, ticket: ticket.nonce, answer }))).split('-').slice(0, 3);
 export function checkAnswer(ticket, answer, now, used, { wordsMatch, sawInPerson }) {
   if (now > ticket.expires) return 'ticket_expired';
   if (used.has(ticket.nonce)) return 'ticket_used';
@@ -58,7 +63,8 @@ export async function makeVouch({ room, phone, identity, commitment, week, slot 
   return { week, slot, who: await prove(identity, g, VOUCH(), scopes.who(room.id, commitment)), use: await prove(identity, g, field(commitment), scopes.slot(room.id, week, slot)) };
 }
 export const joinEntry = (commitment, vouches) => ({ t: 'join', commitment: String(commitment), vouches });
-export async function makeYes({ room, phone, identity, round = 1 }) { return { t: 'yes', round, proof: await prove(identity, phone.group(), YES(), scopes.yes(room.id, round)) }; }
+const crowded = (room, phone) => { if (phone.members && phone.members.length < crowdFor(room)) throw new Error('too_few_to_hide'); }; // a phone never even makes a proof that would point at a handful of people
+export async function makeYes({ room, phone, identity, round = 1 }) { crowded(room, phone); return { t: 'yes', round, proof: await prove(identity, phone.group(), YES(), scopes.yes(room.id, round)) }; }
 // Saying yes by name. The same people who vouched for you confirm the name, so nobody can put a coworker's name up for them.
 export async function confirmName({ room, phone, identity, commitment, name }) { return prove(identity, phone.group(), field('name', name), scopes.who(room.id, commitment)); }
 export function makeOpenName({ room, identity, name, confirms }) {
@@ -67,6 +73,7 @@ export function makeOpenName({ room, identity, name, confirms }) {
 }
 export const makeRoster = (room, founderKeys, { k, trustees, namesGoal }) => { const r = { k, trustees, namesGoal }; return { t: 'roster', ...r, sig: sign(founderKeys.signSecretKey, rosterText(room.id, r)) }; };
 export async function makeCard({ room, phone, identity, payload }) {
+  crowded(room, phone);
   const sealed = await C.encryptCard({ campaignId: room.id, templateVersion: 'card-v1', payload, trustees: phone.roster.trustees, k: phone.roster.k });
   return { t: 'card', sealed, proof: await prove(identity, phone.group(), field(C.canonicalJson(sealed)), scopes.card(room.id)) };
 }
@@ -77,20 +84,21 @@ export class Phone {
   constructor(room) {
     const { id, ...rest } = room;
     if (C.sha256Hex(C.canonicalJson(rest)) !== id) throw new Error('room_altered');
-    this.room = room; this.members = [room.founder]; this.roots = new Set(); this.used = new Map();
+    this.room = room; this.members = [room.founder]; this.roots = new Map(); this.used = new Map();
     this.yes = new Map(); this.open = []; this.cards = []; this.notices = []; this.roster = null; this.round = 1; this.week = 0; this.checked = 0;
     this.vouchers = new Map(); this.addRoot();
   }
   group() { return new Group(this.members.map(BigInt)); }
-  addRoot() { this.roots.add(String(this.group().root)); }
+  addRoot() { this.roots.set(String(this.group().root), this.members.length); } // every past room this phone has seen, and how many were in it
   yesCount() { return this.yes.get(this.round)?.size || 0; }
   newRound(n) { if (!Number.isInteger(n) || n <= this.round) throw new Error('rounds only move forward'); this.round = n; } // every yes expires; people who left stop counting
   goalMet() { return this.yesCount() >= this.room.goal; }
   // One proof: made by someone in this room, about exactly this, and not used before.
-  async good(proof, message, scope, { reuse = false } = {}) {
+  async good(proof, message, scope, { reuse = false, crowd = 1 } = {}) {
     this.checked++;
     if (!proof || proof.merkleTreeDepth !== DEPTH) return 'bad_proof';
     if (!this.roots.has(String(proof.merkleTreeRoot))) return 'not_in_room';
+    if (this.roots.get(String(proof.merkleTreeRoot)) < crowd) return 'too_few_to_hide';
     if (!same(proof.scope, scope)) return 'wrong_purpose';
     if (!same(proof.message, message)) return 'altered';
     let n; try { n = String(BigInt(proof.nullifier)); } catch { return 'bad_proof'; }
@@ -122,7 +130,7 @@ export class Phone {
     }
     if (e?.t === 'yes') {
       if (e.round !== this.round) return 'stale';
-      const bad = await this.good(e.proof, YES(), scopes.yes(R.id, e.round)); if (bad) return bad;
+      const bad = await this.good(e.proof, YES(), scopes.yes(R.id, e.round), { crowd: crowdFor(R) }); if (bad) return bad;
       spend(e.proof);
       if (!this.yes.has(e.round)) this.yes.set(e.round, new Set());
       this.yes.get(e.round).add(String(BigInt(e.proof.nullifier)));
@@ -151,7 +159,7 @@ export class Phone {
     if (e?.t === 'card') {
       if (!this.goalMet()) return 'too_early'; // no phone accepts a name before the goal, whatever the mailbox says
       if (!this.roster) return 'no_committee';
-      const bad = await this.good(e.proof, field(C.canonicalJson(e.sealed)), scopes.card(R.id)); if (bad) return bad;
+      const bad = await this.good(e.proof, field(C.canonicalJson(e.sealed)), scopes.card(R.id), { crowd: crowdFor(R) }); if (bad) return bad;
       spend(e.proof); this.cards.push(e.sealed);
       return null;
     }

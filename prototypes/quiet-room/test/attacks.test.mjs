@@ -9,7 +9,7 @@ const { C, Identity, Phone, Mailbox } = R;
 const art = { wasm: new Uint8Array(fs.readFileSync('zk/semaphore-6.wasm')), zkey: new Uint8Array(fs.readFileSync('zk/semaphore-6.zkey')) };
 let room, fk, ids, phone, mail, keys;
 const join = async (ph, commitment, whos, slots, week = 0) => R.joinEntry(commitment, await Promise.all(whos.map((id, i) => R.makeVouch({ room, phone: ph, identity: id, commitment, week, slot: slots[i] }))));
-const clone = (p) => Object.assign(Object.create(Phone.prototype), p, { members: [...p.members], roots: new Set(p.roots), used: new Map(p.used), yes: new Map([...p.yes].map(([k, v]) => [k, new Set(v)])), open: [...p.open], cards: [...p.cards], notices: [...p.notices], vouchers: new Map(p.vouchers) });
+const clone = (p) => Object.assign(Object.create(Phone.prototype), p, { members: [...p.members], roots: new Map(p.roots), used: new Map(p.used), yes: new Map([...p.yes].map(([k, v]) => [k, new Set(v)])), open: [...p.open], cards: [...p.cards], notices: [...p.notices], vouchers: new Map(p.vouchers) });
 before(async () => {
   await C.ready; R.setArtifacts(art);
   ids = Array.from({ length: 6 }, () => new Identity()); fk = C.newKeypairs(); keys = [fk, C.newKeypairs(), C.newKeypairs()];
@@ -157,4 +157,14 @@ test('the mole\'s phone holds nothing that tells one person\'s yes from another\
   assert.equal(publicPart(a), publicPart(b)); assert.notEqual(a.proof.nullifier, b.proof.nullifier);
   for (const e of [a, b]) for (const id of ids) for (const v of [id.commitment, ...id.publicKey]) assert.ok(!JSON.stringify(e).includes(String(v)));
   const again = await R.makeYes({ room, phone, identity: ids[2] }); assert.notDeepEqual(again.proof.points, a.proof.points); // fresh every time
+});
+test('a yes from when the room was tiny is refused, because it would point at the few people who were in', async () => {
+  const early = new Phone(room); // the founder, alone: a proof made now can only be the founder's
+  await assert.rejects(R.makeYes({ room, phone: early, identity: ids[0] }), /too_few_to_hide/);
+  const alone = await R.makeYes({ room, phone: { group: () => early.group() }, identity: ids[0] }); // a careless or tampered phone makes one anyway
+  assert.equal(String(alone.proof.merkleTreeRoot), String(early.group().root)); // this is what would give the founder away
+  const p = clone(phone); assert.equal(await p.apply(alone), 'too_few_to_hide'); assert.equal(p.yesCount(), 0);
+  await toGoal(p); const named = await R.makeCard({ room, phone: { group: () => early.group(), roster: p.roster }, identity: ids[0], payload: { name: 'x', signed: 'x' } });
+  assert.equal(await p.apply(named), 'too_few_to_hide');
+  assert.equal(R.crowdFor({ goal: 4 }), 4); assert.equal(R.crowdFor({ goal: 700 }), R.MAX_CROWD);
 });

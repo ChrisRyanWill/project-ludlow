@@ -2,7 +2,7 @@
 
 **DRAFT — REQUIRES REVIEW BY A LICENSED LABOR ATTORNEY BEFORE REAL-WORLD USE**
 
-Status, December 29, 2026: a prototype with made-up people. No outside security review. "Tested" below means an automated test in `test/attacks.test.mjs` tries the attack and is refused. "Paper only" means the defense is designed but nothing tests it.
+Status, December 29, 2026: a prototype with made-up people. No outside security review. "Tested" below means an automated test in `test/attacks.test.mjs` or `test/pair.test.mjs` tries the attack and is refused. "Paper only" means the defense is designed but nothing tests it.
 
 ## Why change the order
 
@@ -16,10 +16,17 @@ The main app seals names well, but they exist from the first minute, and when th
 - **Membership.** Each phone makes its own secret identity. A newcomer is added after a face-to-face handshake: a ticket that lives 60 seconds and works once, and three words that must match on both screens. The first two joins take one member; every later one takes two different members. Each member can help bring in three people a week.
 - **Vouching is anonymous too.** The room can check that two different members vouched, not which two.
 - **The quiet yes** is a [Semaphore v4](https://github.com/semaphore-protocol/semaphore) proof: "I am in this room and I have not said yes this round." A second yes from the same phone shows up as a repeat and is refused.
+- **A yes waits for a crowd.** Your phone holds a yes until the room is as big as the goal, or 15 people, whichever is smaller. See "The early yes" below.
 - **Every phone verifies every entry itself.** The server is only a mailbox. It cannot invent a yes, and the room's rules are fixed at the first handshake.
 - **Small workplaces.** The mailbox holds every yes until the goal, so phones show only "not yet" or "enough". Larger ones see a rounded number, updated weekly.
 - **Names.** Every phone refuses a signed name before the goal. A signed card is sealed to the committee and tied to one member, so it cannot be swapped or doubled. Two of three key holders open the cards, and only once enough are in.
 - **Rounds.** Each round starts at zero, so old yeses from people who have left don't count forever.
+
+### The early yes: a hole we found and closed
+
+Every proof says which version of the room it was made against. In versions 0.1.0 and 0.1.1, someone who said yes when only two or three people were in left a proof that pointed at that tiny room. Anyone holding the list could narrow that yes down to those few people, and the founder's own early yes down to the founder. **Those versions did not hide early yeses.**
+
+Since 0.2.0 phones refuse to make a yes or a name card in a room smaller than the crowd size, and refuse to accept one from anybody else. An early yes stays on its owner's phone until there is a crowd. What is left: the crowd is never larger than the room was at that moment, so an early yes in a big workplace hides among 15 or so people, not among everyone.
 
 No blockchain. Its records are permanent and anyone can study them, an employer included. This keeps the useful part, checking without trusting anyone, and leaves nothing public behind.
 
@@ -33,6 +40,7 @@ It also brings a long dependency tree. On December 29, 2026 `npm audit` reports 
 
 | Attack | Defense | Proof | What is left |
 |---|---|---|---|
+| Studying the earliest yes to see who started it | A yes waits until there is a crowd to hide in | Tested | The crowd is only as big as the room was then |
 | Saying yes twice | Each phone gets one yes per round | Tested, including rewritten copies | None found |
 | An outsider fakes a yes | Only phones let in face to face can make one | Tested | None found |
 | One insider adds fake people | Two different people must vouch | Tested | Two insiders together can add three a week |
@@ -45,12 +53,28 @@ It also brings a long dependency tree. On December 29, 2026 `npm audit` reports 
 | Employer seizes the server | No names, employer or inviter map stored | Tested | Room size, timing, network addresses, and that the first phone let in the second |
 | Asking for names early | Every phone refuses names before the goal | Tested | None found |
 | One key holder opens names | Needs two of three | Tested | Two key holders together, once enough have signed |
+| Swapping keys while two phones pair | The three words cover both phones' keys | Tested | Three words are about 23 bits. See below |
+| Reading "yes" or "not now" off a photo of the code | Both answers are locked and exactly the same length | Tested | None found |
 | Swapping or doubling a signed card | Each card is tied to one member | Tested | None found |
 | Old yeses from people who left | Each round starts at zero | Tested | People who left since the last round |
 | Matching network addresses to people | Send through a relay, at random delays | Paper only | Work Wi-Fi still shows the app is in use |
 | A tampered phone counts yeses in a small shop | The server holds them all until the goal | Tested | The server itself knows the count, not who |
 
 "None found" is not "none". Please try to break it. Report a serious problem privately, as [SECURITY.md](../../SECURITY.md) says.
+
+## Two phones with cameras
+
+Since 0.2.0 two real phones can run the whole story by scanning codes off each other's screens. Nothing goes over a network. A long message becomes a loop of up to 16 pictures in this test, and the other phone collects them in any order.
+
+What it proves: the handshake, the matching words, the anonymous yes, each phone checking the room for itself, and opening names only with both phones' keys.
+
+What it does not prove:
+
+- **Rosa's phone is also the mailbox here,** so that phone could work out Theo's answer. Its screen never shows it. In a real version a server that knows nobody stands between them.
+- **Three words are about 23 bits.** That stops a stranger's guess. It may not stop someone with serious computing power who is also standing there, inside the 60 seconds. `TODO(security review)`: decide whether to use more words or lock in both sides first.
+- **The camera was tested with simulated phones,** and the app's two ways of opening a camera were each tested in a desktop browser. No real phone has run it yet.
+
+This adds one dependency, `jsqr` 1.4.0 (Apache-2.0), which reads the codes, and one Android permission, the camera. Pictures are read in memory and never saved.
 
 ## The mole
 
@@ -91,7 +115,7 @@ Read on December 29, 2026. `TODO(lawyer)`: confirm every line.
 
 ## Not done yet
 
-- Two real phones shaking hands with real cameras. In this version one phone plays everybody.
+- A run on two real phones. The two-phone version has only met simulated ones.
 - Any server. The mailbox here is a class inside the page.
 - Rooms over 64 phones, and the big-store and seasonal workplaces.
 - A check of the Spanish by a native speaker.
